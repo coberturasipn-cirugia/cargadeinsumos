@@ -1,0 +1,1078 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IPN - Gestión Hospitalaria de Insumos</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .ipn-blue { color: #005696; }
+        .ipn-bg-blue { background-color: #005696; }
+        .tab-active { border-bottom: 3px solid #005696; color: #005696; font-weight: 700; }
+        input:focus, select:focus { outline: none; border-color: #005696; ring: 1px #005696; }
+        
+        /* AJUSTES PARA QUE EL PDF OCUPE TODA LA HOJA AL IMPRIMIR */
+        @media print {
+            .no-print { display: none !important; }
+            .print-only { display: block !important; }
+            
+            /* Ocultar la interfaz principal de fondo */
+            header, main, #modal-nuevo-producto, #modal-editar-producto, #modal-redirect, #global-loader, #toast {
+                display: none !important;
+            }
+            
+            /* Reiniciar el fondo general de la página a blanco */
+            body { background-color: white !important; }
+            
+            /* Forzar el modal del informe a ocupar el 100% del espacio, quitando posiciones fijas y fondos oscuros */
+            #modal-informe {
+                position: static !important;
+                display: block !important;
+                background: transparent !important;
+                padding: 0 !important;
+            }
+            
+            /* Quitar límites de ancho, sombras, bordes redondeados y scrollbars del cuadro blanco interior */
+            #modal-informe > div {
+                max-width: 100% !important;
+                width: 100% !important;
+                box-shadow: none !important;
+                border-radius: 0 !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                max-height: none !important;
+                overflow: visible !important;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+
+    <!-- LOADER GLOBAL DE SINCRONIZACIÓN -->
+    <div id="global-loader" class="fixed inset-0 bg-white/90 backdrop-blur-sm z-[100] flex flex-col items-center justify-center transition-all duration-300">
+        <div class="w-16 h-16 border-4 border-gray-200 border-t-[#005696] rounded-full animate-spin"></div>
+        <p class="mt-4 font-bold text-[#005696] uppercase tracking-widest text-sm animate-pulse">Sincronizando datos...</p>
+    </div>
+
+    <!-- MODAL REDIRECCIÓN LOCAL -->
+    <div id="modal-redirect" class="fixed inset-0 bg-gray-900/80 backdrop-blur-sm z-[110] hidden flex-col items-center justify-center p-4 transition-all duration-300">
+        <div class="bg-white p-8 rounded-3xl shadow-2xl text-center max-w-sm w-full">
+            <div class="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-4 text-3xl">☁️</div>
+            <h2 class="text-xl font-black text-gray-800 mb-2">Estás en modo local</h2>
+            <p class="text-sm text-gray-500 mb-6">Abre la versión en la nube para que tus datos se guarden correctamente en Google Sheets.</p>
+            <a id="btn-go-cloud" href="#" class="block w-full bg-[#005696] text-white py-4 rounded-xl font-bold uppercase tracking-wider mb-3 shadow-lg hover:bg-blue-800 transition">Ir al Sistema Conectado</a>
+            <button onclick="document.getElementById('modal-redirect').classList.add('hidden')" class="block w-full bg-gray-100 text-gray-500 py-3 rounded-xl font-bold uppercase text-xs hover:bg-gray-200 transition">Continuar sin conexión (Pruebas)</button>
+        </div>
+    </div>
+
+    <!-- Header Institucional -->
+    <header class="bg-white border-b border-gray-200 sticky top-0 z-50 no-print">
+        <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="grid grid-cols-2 gap-0.5 w-8">
+                    <div class="w-3.5 h-3.5 bg-red-600"></div>
+                    <div class="w-3.5 h-3.5 bg-yellow-400"></div>
+                    <div class="w-3.5 h-3.5 bg-blue-700"></div>
+                    <div class="w-3.5 h-3.5 bg-green-600"></div>
+                </div>
+                <h1 class="text-2xl font-black tracking-tighter ipn-blue uppercase">ipn <span class="text-gray-400 font-light">Insumos</span></h1>
+            </div>
+            
+            <nav class="hidden md:flex items-center space-x-6">
+                <button onclick="setView('stock')" id="nav-stock" class="py-5 px-1 tab-active text-sm uppercase tracking-wider">Existencias</button>
+                <button onclick="setView('egreso')" id="nav-egreso" class="py-5 px-1 text-gray-500 hover:text-blue-800 text-sm uppercase tracking-wider transition">Gasto Quirófano</button>
+                <button onclick="setView('reposicion')" id="nav-reposicion" class="py-5 px-1 text-gray-500 hover:text-blue-800 text-sm uppercase tracking-wider transition relative">
+                    Reposición
+                    <span id="badge-reposicion" class="hidden absolute top-3 -right-2 bg-red-500 text-white text-[9px] px-1.5 rounded-full">0</span>
+                </button>
+                <button onclick="setView('ingreso')" id="nav-ingreso" class="py-5 px-1 text-gray-500 hover:text-blue-800 text-sm uppercase tracking-wider transition">Carga Proveedor</button>
+                <button onclick="setView('historial')" id="nav-historial" class="py-5 px-1 text-gray-500 hover:text-blue-800 text-sm uppercase tracking-wider transition">Movimientos</button>
+                <button onclick="setView('config')" id="nav-config" class="py-5 px-1 text-gray-500 hover:text-blue-800 text-sm uppercase tracking-wider transition font-bold">Configuración</button>
+            </nav>
+
+            <div class="flex items-center gap-2">
+                <span id="status-badge" class="bg-blue-100 text-blue-700 text-[10px] font-bold px-2 py-1 rounded-full uppercase">Conectado a Sheets</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 py-8">
+
+        <!-- SECCIÓN 1: EXISTENCIAS (STOCK) -->
+        <section id="view-stock" class="space-y-6">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-xl font-bold text-gray-800">Inventario Central</h2>
+                    <p class="text-sm text-gray-500">Estado actual de medicamentos y descartables.</p>
+                </div>
+                <div class="flex items-center gap-3 w-full md:w-auto">
+                    <div class="relative flex-grow md:w-80">
+                        <input type="text" id="buscador-stock" oninput="filtrarStock(this.value)" placeholder="Buscar insumo o laboratorio..." class="w-full pl-10 pr-4 py-2.5 bg-white border border-gray-300 rounded-xl shadow-sm">
+                        <svg class="w-5 h-5 absolute left-3 top-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                    </div>
+                    <button onclick="abrirModalNuevoProducto()" class="bg-gray-800 text-white px-4 py-2.5 rounded-xl font-bold text-xs uppercase hover:bg-black transition shadow-lg flex items-center gap-2">
+                        <span class="text-lg">+</span> Nuevo Insumo
+                    </button>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                <table class="w-full text-left border-collapse">
+                    <thead class="bg-gray-50 border-b border-gray-200">
+                        <tr>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Insumo</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Laboratorio</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-center">Stock Actual</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-center">Stock Máx.</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Categoría</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Depósito</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-right">P. Costo</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-right">P. Venta</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-center">Acción</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-stock" class="divide-y divide-gray-100"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- SECCIÓN REPOSICIÓN -->
+        <section id="view-reposicion" class="hidden space-y-6">
+            <div>
+                <h2 class="text-xl font-bold text-gray-800">Pendientes de Reposición</h2>
+                <p class="text-sm text-gray-500">Insumos utilizados en cirugías que deben reintegrarse al stock principal.</p>
+            </div>
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                <table class="w-full text-left">
+                    <thead class="bg-gray-50 border-b">
+                        <tr>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Paciente / Origen</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase">Producto</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-center">Cantidad a Reponer</th>
+                            <th class="px-6 py-4 text-xs font-bold text-gray-500 uppercase text-right">Acción</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-reposicion" class="divide-y divide-gray-100 italic"></tbody>
+                </table>
+                <div id="reposicion-vacia" class="p-12 text-center text-gray-400 hidden">
+                    No hay productos pendientes de reposición.
+                </div>
+            </div>
+        </section>
+
+        <!-- SECCIÓN 2: GASTO PACIENTE -->
+        <section id="view-egreso" class="hidden space-y-6">
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                <div class="lg:col-span-1 space-y-6">
+                    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
+                        <h3 class="text-sm font-black uppercase text-gray-400 mb-4 tracking-widest">1. Datos del Paciente</h3>
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Nombre del Paciente</label>
+                                <input type="text" id="egreso-paciente" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm" placeholder="Ej. Juan Pérez">
+                            </div>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Edad</label>
+                                    <input type="number" id="egreso-edad" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm" placeholder="Años">
+                                </div>
+                                <div>
+                                    <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Celular</label>
+                                    <input type="text" id="egreso-celular" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm" placeholder="09xx-xxx-xxx">
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Seguro Médico</label>
+                                <input type="text" id="egreso-seguro" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm" placeholder="Ej. IPS, Migone, etc.">
+                            </div>
+                            <hr class="border-gray-100">
+                            <div>
+                                <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Médico Tratante</label>
+                                <input type="text" id="egreso-medico" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm" placeholder="Nombre del profesional">
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Cirugía / Procedimiento</label>
+                                <input type="text" id="egreso-cirugia" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm" placeholder="Ej. Apendicectomía">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
+                        <h3 class="text-sm font-black uppercase text-gray-400 mb-4 tracking-widest">2. Agregar Insumo</h3>
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Insumo / Medicamento</label>
+                                <select id="egreso-item" onchange="updatePrecioPreview()" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm font-bold"></select>
+                            </div>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Cantidad</label>
+                                    <input type="number" id="egreso-cantidad" value="1" min="1" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-lg font-bold">
+                                </div>
+                                <div>
+                                    <label class="block text-[10px] font-bold text-gray-500 uppercase mb-1">Precio Unit.</label>
+                                    <div id="precio-preview" class="p-3 font-mono text-blue-700 font-bold">0 Gs.</div>
+                                </div>
+                            </div>
+                            <button onclick="agregarALista()" class="w-full py-3 bg-gray-800 text-white rounded-xl font-bold uppercase text-xs hover:bg-black transition shadow-lg">
+                                + Agregar a la Orden
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="lg:col-span-2">
+                    <div class="bg-white rounded-2xl shadow-xl border border-gray-200 flex flex-col h-full">
+                        <div class="ipn-bg-blue p-4 text-white flex justify-between items-center">
+                            <h3 class="font-bold uppercase tracking-tighter">Detalle de Gasto a Facturar</h3>
+                            <span id="fecha-actual" class="text-xs font-mono opacity-70"></span>
+                        </div>
+                        <div class="flex-grow overflow-auto p-4 min-h-[300px]">
+                            <table class="w-full text-left text-sm">
+                                <thead class="border-b text-gray-400 uppercase text-[10px]">
+                                    <tr>
+                                        <th class="py-2">Categoría</th>
+                                        <th class="py-2">Insumo</th>
+                                        <th class="py-2 text-center">Cant.</th>
+                                        <th class="py-2 text-right">Precio</th>
+                                        <th class="py-2 text-right">Subtotal</th>
+                                        <th class="py-2 text-center">Acción</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="lista-egreso-temp" class="divide-y divide-gray-50"></tbody>
+                            </table>
+                        </div>
+                        
+                        <div class="bg-gray-50 p-6 border-t border-gray-100 space-y-3">
+                            <div class="flex justify-between items-center text-xs text-gray-600">
+                                <span class="uppercase font-bold">Total Medicamentos:</span>
+                                <span id="total-medicamentos" class="font-mono font-bold">0 Gs.</span>
+                            </div>
+                            <div class="flex justify-between items-center text-xs text-gray-600 border-b pb-2">
+                                <span class="uppercase font-bold">Total Descartables:</span>
+                                <span id="total-descartables" class="font-mono font-bold">0 Gs.</span>
+                            </div>
+                            <div class="flex justify-between items-center pt-2">
+                                <span class="text-gray-800 font-black uppercase text-sm">Total General:</span>
+                                <span id="total-egreso" class="text-3xl font-black ipn-blue font-mono">0 Gs.</span>
+                            </div>
+                            <button onclick="procesarGastoCompleto()" class="w-full ipn-bg-blue text-white py-4 rounded-xl font-bold uppercase hover:bg-blue-900 transition-all shadow-xl mt-4">
+                                Registrar Gasto y Generar Informe
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECCIÓN 3: CARGA PROVEEDOR -->
+        <section id="view-ingreso" class="hidden max-w-2xl mx-auto">
+            <div class="bg-white rounded-3xl shadow-xl border border-gray-200 overflow-hidden">
+                <div class="bg-emerald-600 p-6 text-white text-center">
+                    <h3 class="text-lg font-bold uppercase tracking-widest">Recepción de Mercadería</h3>
+                    <p class="text-emerald-100 text-xs mt-1">Aumento de stock y actualización de precios</p>
+                </div>
+                <div class="p-8 space-y-5">
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Producto a Cargar</label>
+                        <select id="ingreso-item" onchange="cargarDatosActualesIngreso()" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 font-bold"></select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Cantidad Entrante</label>
+                            <input type="number" id="ingreso-cantidad" placeholder="0" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 font-bold">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Nro Factura / Lote</label>
+                            <input type="text" id="ingreso-lote" placeholder="FACT-001..." class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Nuevo Precio Costo</label>
+                            <input type="number" id="ingreso-costo" placeholder="0" class="w-full border border-emerald-200 bg-emerald-50 rounded-lg p-3 font-mono font-bold text-emerald-700">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Nuevo Precio Venta</label>
+                            <input type="number" id="ingreso-venta" placeholder="0" class="w-full border border-blue-200 bg-blue-50 rounded-lg p-3 font-mono font-bold text-blue-700">
+                        </div>
+                    </div>
+                    <button onclick="registrarIngreso()" class="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold uppercase tracking-tighter hover:bg-emerald-700 transition-all shadow-lg">
+                        Actualizar Existencia y Precios
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECCIÓN 4: HISTORIAL -->
+        <section id="view-historial" class="hidden">
+            <div class="flex items-center justify-between mb-6">
+                <h3 class="text-xl font-bold text-gray-800">Kardex de Movimientos</h3>
+                <button onclick="exportarCSV()" class="text-xs bg-gray-200 px-3 py-1.5 rounded-lg hover:bg-gray-300 font-bold uppercase">Exportar Auditoría</button>
+            </div>
+            <div class="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
+                <table class="w-full text-left">
+                    <thead class="bg-gray-50 text-[10px] uppercase text-gray-400 font-bold">
+                        <tr>
+                            <th class="px-6 py-3">Fecha</th>
+                            <th class="px-6 py-3">Tipo</th>
+                            <th class="px-6 py-3">Insumo</th>
+                            <th class="px-6 py-3">Detalle</th>
+                            <th class="px-6 py-3">Cant.</th>
+                            <th class="px-6 py-3">P. Venta</th>
+                            <th class="px-6 py-3">Responsable</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-historial" class="divide-y divide-gray-50 text-sm"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- SECCIÓN 5: CONFIGURACIÓN -->
+        <section id="view-config" class="hidden max-w-xl mx-auto">
+            <div class="bg-white rounded-3xl shadow-xl border border-gray-200 overflow-hidden">
+                <div class="bg-gray-800 p-6 text-white text-center">
+                    <h3 class="text-lg font-bold uppercase tracking-widest">Configuración del Sistema</h3>
+                    <p class="text-gray-300 text-xs mt-1">Parámetros de conexión y enlaces externos</p>
+                </div>
+                <div class="p-8 space-y-6">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 uppercase mb-2">URL de Google Apps Script (Web App)</label>
+                        <input type="url" id="config-script-url" placeholder="https://script.google.com/macros/s/.../exec" class="w-full border border-gray-300 bg-gray-50 rounded-xl p-4 text-sm font-mono focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
+                        <p class="text-[11px] text-gray-400 mt-2 leading-tight">Pega aquí el enlace de tu script finalizado en <b>/exec</b>. Al guardar, si estás en la versión descargada en tu computadora, el sistema te redirigirá automáticamente a la aplicación real en la nube.</p>
+                    </div>
+                    <button onclick="guardarConfiguracionUrl()" class="w-full bg-gray-800 text-white py-4 rounded-xl font-bold uppercase tracking-tighter hover:bg-gray-900 transition-all shadow-lg">
+                        Guardar e ir al Sistema
+                    </button>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- MODAL: AGREGAR NUEVO PRODUCTO AL MAESTRO -->
+    <div id="modal-nuevo-producto" class="fixed inset-0 bg-black/50 hidden z-[70] flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-8 shadow-2xl space-y-6">
+            <div class="text-center">
+                <h2 class="text-xl font-black ipn-blue uppercase">Alta de Nuevo Insumo</h2>
+                <p class="text-[10px] text-gray-400 uppercase tracking-widest">Registrar en el Maestro de Productos</p>
+            </div>
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Nombre Comercial / Genérico</label>
+                    <input type="text" id="nuevo-nombre" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm font-bold uppercase">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Laboratorio</label>
+                    <input type="text" id="nuevo-lab" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm uppercase">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Categoría</label>
+                    <select id="nuevo-cat" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm">
+                        <option>Medicamento</option>
+                        <option>Descartable</option>
+                        <option>Equipamiento</option>
+                    </select>
+                </div>
+                <div class="grid grid-cols-4 gap-4">
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Stock</label>
+                        <input type="number" id="nuevo-stock" value="0" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm font-bold">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Stock Máx.</label>
+                        <input type="number" id="nuevo-stock-max" value="0" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm font-bold text-gray-600">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Costo (Gs)</label>
+                        <input type="number" id="nuevo-costo" value="0" class="w-full border border-emerald-200 bg-emerald-50 rounded-lg p-3 text-sm font-bold text-emerald-700">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Venta (Gs)</label>
+                        <input type="number" id="nuevo-venta" value="0" class="w-full border border-blue-200 bg-blue-50 rounded-lg p-3 text-sm font-bold text-blue-700">
+                    </div>
+                </div>
+            </div>
+            <div class="flex gap-3">
+                <button onclick="cerrarModalNuevoProducto()" class="flex-1 bg-gray-100 text-gray-500 py-3 rounded-xl font-bold uppercase text-xs">Cancelar</button>
+                <button onclick="guardarNuevoProducto()" class="flex-1 ipn-bg-blue text-white py-3 rounded-xl font-bold uppercase text-xs shadow-lg">Guardar Insumo</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL EDITAR PRODUCTO -->
+    <div id="modal-editar-producto" class="fixed inset-0 bg-black/50 hidden z-[70] flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-8 shadow-2xl space-y-6">
+            <div class="text-center">
+                <h2 class="text-xl font-black ipn-blue uppercase">Editar Insumo</h2>
+                <p class="text-[10px] text-gray-400 uppercase tracking-widest">Modificar datos y existencias</p>
+            </div>
+            <input type="hidden" id="editar-id">
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Nombre Comercial / Genérico</label>
+                    <input type="text" id="editar-nombre" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm font-bold uppercase">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Laboratorio</label>
+                    <input type="text" id="editar-lab" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm uppercase">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Categoría</label>
+                    <select id="editar-cat" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm">
+                        <option>Medicamento</option>
+                        <option>Descartable</option>
+                        <option>Equipamiento</option>
+                    </select>
+                </div>
+                <div class="grid grid-cols-4 gap-4">
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Stock</label>
+                        <input type="number" id="editar-stock" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm font-bold">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Stock Máx.</label>
+                        <input type="number" id="editar-stock-max" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm font-bold text-gray-600">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Costo (Gs)</label>
+                        <input type="number" id="editar-costo" class="w-full border border-emerald-200 bg-emerald-50 rounded-lg p-3 text-sm font-bold text-emerald-700">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Venta (Gs)</label>
+                        <input type="number" id="editar-venta" class="w-full border border-blue-200 bg-blue-50 rounded-lg p-3 text-sm font-bold text-blue-700">
+                    </div>
+                </div>
+            </div>
+            <div class="flex gap-3">
+                <button onclick="borrarInsumo()" class="bg-red-100 text-red-600 px-4 py-3 rounded-xl font-bold uppercase text-xs hover:bg-red-200 transition">Borrar</button>
+                <button onclick="cerrarModalEditar()" class="flex-1 bg-gray-100 text-gray-500 py-3 rounded-xl font-bold uppercase text-xs hover:bg-gray-200 transition">Cancelar</button>
+                <button onclick="guardarEdicion()" class="flex-1 bg-orange-500 text-white py-3 rounded-xl font-bold uppercase text-xs shadow-lg hover:bg-orange-600 transition">Guardar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL AUTH (ÑEMO'Ã) -->
+    <div id="modal-auth" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-[90] hidden flex-col items-center justify-center p-4 transition-all duration-300">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-8 shadow-2xl space-y-6">
+            <div class="text-center">
+                <div class="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4 text-3xl">🔒</div>
+                <h2 class="text-xl font-black ipn-blue uppercase">Acceso Restringido</h2>
+                <p class="text-[10px] text-gray-400 uppercase tracking-widest">Eikévo, emoĩne ñe'ẽñemi (Ingrese credenciales)</p>
+            </div>
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Usuario (Puruhára)</label>
+                    <input type="text" id="auth-user" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm font-bold text-center">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-bold text-gray-400 uppercase mb-1">Contraseña (Ñe'ẽñemi)</label>
+                    <input type="password" id="auth-pass" class="w-full border border-gray-200 bg-gray-50 rounded-lg p-3 text-sm font-bold text-center" onkeypress="if(event.key === 'Enter') verificarAuth()">
+                </div>
+            </div>
+            <div class="flex gap-3">
+                <button onclick="cerrarModalAuth()" class="flex-1 bg-gray-100 text-gray-500 py-3 rounded-xl font-bold uppercase text-xs hover:bg-gray-200 transition">Cancelar</button>
+                <button onclick="verificarAuth()" class="flex-1 ipn-bg-blue text-white py-3 rounded-xl font-bold uppercase text-xs shadow-lg hover:bg-blue-800 transition">Ingresar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de Informe -->
+    <div id="modal-informe" class="fixed inset-0 bg-black/50 hidden z-[60] flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-8 shadow-2xl space-y-6 overflow-y-auto max-h-[90vh]">
+            <div class="text-center space-y-2 border-b pb-4">
+                <!-- LOGO IPN -->
+                <div class="flex items-center justify-center gap-3 mb-2">
+                    <div class="grid grid-cols-2 gap-0.5 w-8">
+                        <div class="w-3.5 h-3.5 bg-red-600"></div>
+                        <div class="w-3.5 h-3.5 bg-yellow-400"></div>
+                        <div class="w-3.5 h-3.5 bg-blue-700"></div>
+                        <div class="w-3.5 h-3.5 bg-green-600"></div>
+                    </div>
+                    <h1 class="text-4xl font-black tracking-tighter ipn-blue uppercase">ipn</h1>
+                </div>
+                <h2 class="text-lg font-black ipn-blue uppercase">Ficha de consumo de pacientes de Quirófano</h2>
+            </div>
+            <div id="informe-contenido" class="text-sm space-y-4 font-mono"></div>
+            <div class="flex gap-3 no-print">
+                <button onclick="window.print()" class="flex-1 bg-blue-600 text-white py-3 rounded-lg font-bold">Imprimir / PDF</button>
+                <button onclick="cerrarModal()" class="flex-1 bg-gray-200 text-gray-800 py-3 rounded-lg font-bold">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast" class="fixed bottom-6 right-6 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none no-print">
+        <div class="bg-gray-900 text-white px-6 py-3 rounded-full shadow-2xl flex items-center gap-3 font-medium">
+            <span id="toast-icon">✅</span>
+            <span id="toast-msg">Operación exitosa</span>
+        </div>
+    </div>
+
+    <script>
+        // --- DATA VACÍA (Se llenará desde Google Sheets) ---
+        let stock = [];
+        let movimientos = [];
+        let listaTemporal = []; 
+        let listaReposicion = [];
+
+        // Ñemo'ã variables (Variables de Autenticación)
+        let isAuthenticated = false;
+        let pendingView = '';
+
+        // ============================================================================
+        // MOCK PARA EVITAR ERROR AL ABRIR EL ARCHIVO LOCALMENTE FUERA DE APPS SCRIPT
+        // ============================================================================
+        if (typeof google === 'undefined') {
+            console.warn("Entorno local detectado. Simulando conexión a Google Sheets.");
+            document.addEventListener('DOMContentLoaded', () => {
+                const badge = document.getElementById('status-badge');
+                if(badge) {
+                    badge.classList.replace('bg-blue-100', 'bg-orange-100');
+                    badge.classList.replace('text-blue-700', 'text-orange-700');
+                    badge.innerText = "Modo Local (Sin Conexión)";
+                }
+            });
+            window.google = {
+                script: {
+                    run: {
+                        withSuccessHandler: function(cb) { this._success = cb; return this; },
+                        withFailureHandler: function(cb) { this._failure = cb; return this; },
+                        obtenerDatos: function() {
+                            setTimeout(() => {
+                                if(this._success) this._success({stock: [], movimientos: [], reposiciones: []});
+                                showToast("Modo de prueba: No hay conexión a Sheets", "⚠️");
+                            }, 800);
+                        },
+                        registrarTransaccion: function(t, d) {
+                            setTimeout(() => {
+                                // MOCK: Simulando borrado local
+                                if (t === 'ELIMINAR') {
+                                    stock = stock.filter(s => s.id !== d.id);
+                                }
+                                if(this._success) this._success({stock: stock, movimientos: [], reposiciones: []});
+                                showToast("Modo de prueba: Acción ejecutada localmente", "⚠️");
+                            }, 800);
+                        }
+                    }
+                }
+            };
+        }
+
+        // --- FUNCIONES DE CARGA Y CONEXIÓN A GOOGLE SHEETS ---
+        function mostrarLoader() {
+            document.getElementById('global-loader').classList.remove('hidden');
+            document.getElementById('global-loader').classList.add('flex');
+        }
+
+        function ocultarLoader() {
+            document.getElementById('global-loader').classList.add('hidden');
+            document.getElementById('global-loader').classList.remove('flex');
+        }
+
+        function initApp() {
+            // Cargar URL de configuración si existe, protegido con try-catch
+            try {
+                const savedUrl = localStorage.getItem('ipn_script_url');
+                if (savedUrl) {
+                    document.getElementById('config-script-url').value = savedUrl;
+                }
+            } catch (e) {
+                console.warn("localStorage bloqueado en este entorno por seguridad.");
+            }
+
+            mostrarLoader();
+            
+            // Verificamos si existe google.script.run para evitar crashes
+            if (typeof google !== 'undefined' && google.script && google.script.run) {
+                google.script.run
+                    .withSuccessHandler(onDataLoaded)
+                    .withFailureHandler(onError)
+                    .obtenerDatos();
+            } else {
+                // Fallback de seguridad
+                setTimeout(() => {
+                    onDataLoaded({stock: [], movimientos: [], reposiciones: []});
+                    showToast("Sin conexión real a Sheets", "⚠️");
+                }, 1000);
+            }
+        }
+
+        function onDataLoaded(data) {
+            stock = data.stock || [];
+            movimientos = data.movimientos || [];
+            listaReposicion = data.reposiciones || [];
+            
+            renderStock();
+            actualizarSelects();
+            renderHistorial();
+            renderReposicion();
+            ocultarLoader();
+        }
+
+        function onError(error) {
+            ocultarLoader();
+            showToast("Error de conexión: " + error.message, "❌");
+            console.error(error);
+        }
+
+        // --- FUNCIONES DE LA INTERFAZ ---
+        function setView(viewId) {
+            // Ñemo'ã (Protección) Movimientos ha Configuración pe g̃uarã
+            if ((viewId === 'historial' || viewId === 'config') && !isAuthenticated) {
+                pendingView = viewId;
+                document.getElementById('modal-auth').classList.remove('hidden');
+                document.getElementById('modal-auth').classList.add('flex');
+                document.getElementById('auth-user').value = '';
+                document.getElementById('auth-pass').value = '';
+                return;
+            }
+
+            document.querySelectorAll('section').forEach(s => s.classList.add('hidden'));
+            document.getElementById('view-' + viewId).classList.remove('hidden');
+            document.querySelectorAll('nav button').forEach(b => b.classList.remove('tab-active', 'text-blue-800'));
+            document.getElementById('nav-' + viewId).classList.add('tab-active');
+
+            if(viewId === 'stock') renderStock();
+            if(viewId === 'historial') renderHistorial();
+            if(viewId === 'reposicion') renderReposicion();
+            if(viewId === 'egreso' || viewId === 'ingreso') {
+                actualizarSelects();
+                if(viewId === 'egreso') {
+                    updatePrecioPreview();
+                    document.getElementById('fecha-actual').innerText = new Date().toLocaleDateString();
+                } else {
+                    cargarDatosActualesIngreso();
+                }
+            }
+        }
+
+        function cerrarModalAuth() {
+            document.getElementById('modal-auth').classList.add('hidden');
+            document.getElementById('modal-auth').classList.remove('flex');
+            pendingView = '';
+        }
+
+        function verificarAuth() {
+            const user = document.getElementById('auth-user').value.trim();
+            const pass = document.getElementById('auth-pass').value.trim();
+
+            if (user === 'admin' && pass === 'Iramain102$ro$') {
+                isAuthenticated = true; // Oñemoañete (Autenticado)
+                cerrarModalAuth();
+                showToast("Acceso concedido", "🔓");
+                if (pendingView) {
+                    setView(pendingView);
+                }
+            } else {
+                showToast("Credenciales incorrectas (Oĩ vai)", "❌");
+            }
+        }
+
+        function guardarConfiguracionUrl() {
+            const url = document.getElementById('config-script-url').value.trim();
+            if (!url) {
+                showToast("Ingresa un enlace válido", "⚠️");
+                return;
+            }
+            
+            try {
+                localStorage.setItem('ipn_script_url', url);
+                showToast("Configuración guardada", "💾");
+            } catch (e) {
+                showToast("Navegador bloqueó el guardado por seguridad", "⚠️");
+            }
+            
+            // Si está abriendo el archivo localmente, lo mandamos a la versión conectada
+            if (typeof google === 'undefined' || !google.script) {
+                showToast("Redirigiendo al sistema en la nube...", "🚀");
+                setTimeout(() => {
+                    window.location.href = url;
+                }, 1500);
+            }
+        }
+
+        function abrirModalNuevoProducto() {
+            document.getElementById('modal-nuevo-producto').classList.remove('hidden');
+        }
+
+        function cerrarModalNuevoProducto() {
+            document.getElementById('modal-nuevo-producto').classList.add('hidden');
+            // Limpiar campos
+            ['nuevo-nombre', 'nuevo-lab', 'nuevo-stock', 'nuevo-stock-max', 'nuevo-costo', 'nuevo-venta'].forEach(id => document.getElementById(id).value = id.includes('stock') || id.includes('costo') || id.includes('venta') ? 0 : "");
+        }
+
+        function guardarNuevoProducto() {
+            const nombre = document.getElementById('nuevo-nombre').value.trim();
+            const lab = document.getElementById('nuevo-lab').value.trim();
+            const cat = document.getElementById('nuevo-cat').value;
+            const cant = parseInt(document.getElementById('nuevo-stock').value) || 0;
+            const stockMax = parseInt(document.getElementById('nuevo-stock-max').value) || 0;
+            const costo = parseInt(document.getElementById('nuevo-costo').value) || 0;
+            const venta = parseInt(document.getElementById('nuevo-venta').value) || 0;
+
+            if(!nombre || !lab) {
+                showToast("Complete nombre y laboratorio", "⚠️");
+                return;
+            }
+
+            const nuevoId = stock.length > 0 ? Math.max(...stock.map(s => s.id)) + 1 : 1;
+            const nuevoInsumo = { id: nuevoId, nombre: nombre.toUpperCase(), lab: lab.toUpperCase(), cant, stockMax, cat, costo, precio: venta, deposito: "IPN" };
+            
+            // CONEXIÓN AL BACKEND: Enviar el nuevo producto a Google Sheets
+            mostrarLoader();
+            google.script.run
+                .withSuccessHandler((newData) => {
+                    onDataLoaded(newData);
+                    showToast("Insumo creado exitosamente");
+                    cerrarModalNuevoProducto();
+                    setView('stock');
+                })
+                .withFailureHandler(onError)
+                .registrarTransaccion('ALTA', nuevoInsumo);
+        }
+
+        function abrirModalEditar(id) {
+            const item = stock.find(s => s.id === id);
+            if(!item) return;
+
+            document.getElementById('editar-id').value = item.id;
+            document.getElementById('editar-nombre').value = item.nombre;
+            document.getElementById('editar-lab').value = item.lab;
+            document.getElementById('editar-cat').value = item.cat;
+            document.getElementById('editar-stock').value = item.cant;
+            document.getElementById('editar-stock-max').value = item.stockMax || 0;
+            document.getElementById('editar-costo').value = item.costo;
+            document.getElementById('editar-venta').value = item.precio;
+
+            document.getElementById('modal-editar-producto').classList.remove('hidden');
+        }
+
+        function cerrarModalEditar() {
+            document.getElementById('modal-editar-producto').classList.add('hidden');
+        }
+
+        function guardarEdicion() {
+            const id = parseInt(document.getElementById('editar-id').value);
+            const nombre = document.getElementById('editar-nombre').value.trim();
+            const lab = document.getElementById('editar-lab').value.trim();
+            
+            if(!nombre || !lab) {
+                showToast("Complete nombre y laboratorio", "⚠️");
+                return;
+            }
+
+            const itemOriginal = stock.find(s => s.id === id);
+
+            const dataEdicion = {
+                id: id,
+                nombre: nombre.toUpperCase(),
+                lab: lab.toUpperCase(),
+                cat: document.getElementById('editar-cat').value,
+                deposito: itemOriginal.deposito, // Conserva el original de la DB
+                cant: parseInt(document.getElementById('editar-stock').value) || 0,
+                stockMax: parseInt(document.getElementById('editar-stock-max').value) || 0,
+                costo: parseInt(document.getElementById('editar-costo').value) || 0,
+                precio: parseInt(document.getElementById('editar-venta').value) || 0
+            };
+
+            mostrarLoader();
+            google.script.run
+                .withSuccessHandler((newData) => {
+                    onDataLoaded(newData);
+                    showToast("Insumo actualizado exitosamente");
+                    cerrarModalEditar();
+                    setView('stock');
+                })
+                .withFailureHandler(onError)
+                .registrarTransaccion('EDICION', dataEdicion);
+        }
+
+        function borrarInsumo() {
+            const id = parseInt(document.getElementById('editar-id').value);
+            const itemOriginal = stock.find(s => s.id === id);
+            
+            if (confirm(`¿Está seguro que desea borrar permanentemente el insumo: ${itemOriginal.nombre}? Esta acción no se puede deshacer.`)) {
+                mostrarLoader();
+                google.script.run
+                    .withSuccessHandler((newData) => {
+                        onDataLoaded(newData);
+                        showToast("Insumo eliminado exitosamente", "🗑️");
+                        cerrarModalEditar();
+                        setView('stock');
+                    })
+                    .withFailureHandler(onError)
+                    .registrarTransaccion('ELIMINAR', { id: id, nombre: itemOriginal.nombre });
+            }
+        }
+
+        function renderStock(data = stock) {
+            const container = document.getElementById('tabla-stock');
+            container.innerHTML = data.map(item => `
+                <tr class="hover:bg-gray-50 transition">
+                    <td class="px-6 py-4 font-bold text-gray-800">${item.nombre}</td>
+                    <td class="px-6 py-4 text-gray-500 text-sm">${item.lab}</td>
+                    <td class="px-6 py-4 text-center">
+                        <span class="px-3 py-1 rounded-lg font-black ${item.cant < 20 ? 'bg-red-100 text-red-700' : 'bg-blue-50 text-blue-700'}">${item.cant}</span>
+                    </td>
+                    <td class="px-6 py-4 text-center font-bold text-gray-500">${item.stockMax || '-'}</td>
+                    <td class="px-6 py-4 text-xs font-semibold text-gray-400 uppercase">${item.cat}</td>
+                    <td class="px-6 py-4 text-xs font-bold text-gray-600 uppercase">${item.deposito || 'IPN'}</td>
+                    <td class="px-6 py-4 text-right font-mono text-emerald-600 font-bold">${item.costo.toLocaleString()}</td>
+                    <td class="px-6 py-4 text-right font-mono text-blue-700 font-bold">${item.precio.toLocaleString()} Gs.</td>
+                    <td class="px-6 py-4 text-center">
+                        <button onclick="abrirModalEditar(${item.id})" class="text-blue-500 hover:text-blue-800 text-[10px] font-bold uppercase tracking-wider bg-blue-50 px-3 py-1.5 rounded-lg transition">Editar</button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function procesarGastoCompleto() {
+            const paciente = document.getElementById('egreso-paciente').value;
+            const edad = document.getElementById('egreso-edad').value;
+            const celular = document.getElementById('egreso-celular').value;
+            const seguro = document.getElementById('egreso-seguro').value;
+            const medico = document.getElementById('egreso-medico').value;
+            const cirugia = document.getElementById('egreso-cirugia').value;
+
+            if(!paciente || !medico || !cirugia || listaTemporal.length === 0) {
+                showToast("Faltan datos o insumos", "❌");
+                return;
+            }
+
+            const totalMed = listaTemporal.filter(l => l.categoria === 'Medicamento').reduce((acc, curr) => acc + (curr.precio * curr.cantidad), 0);
+            const totalDesc = listaTemporal.filter(l => l.categoria !== 'Medicamento').reduce((acc, curr) => acc + (curr.precio * curr.cantidad), 0);
+            const copiaParaInforme = JSON.parse(JSON.stringify(listaTemporal));
+
+            const dataEgreso = {
+                paciente, edad, celular, seguro, medico, cirugia, personal: "Quirófano",
+                items: listaTemporal
+            };
+
+            // CONEXIÓN AL BACKEND: Registrar el gasto de la cirugía
+            mostrarLoader();
+            google.script.run
+                .withSuccessHandler((newData) => {
+                    onDataLoaded(newData);
+                    generarInforme({ paciente, edad, celular, seguro, medico, cirugia }, totalMed, totalDesc, copiaParaInforme);
+                    listaTemporal = [];
+                    renderListaTemporal();
+                    showToast("Gasto registrado");
+                })
+                .withFailureHandler(onError)
+                .registrarTransaccion('EGRESO', dataEgreso);
+        }
+
+        function cargarDatosActualesIngreso() {
+            const id = parseInt(document.getElementById('ingreso-item').value);
+            const item = stock.find(s => s.id === id);
+            if(item) {
+                document.getElementById('ingreso-costo').value = item.costo;
+                document.getElementById('ingreso-venta').value = item.precio;
+            }
+        }
+
+        function registrarIngreso() {
+            const id = parseInt(document.getElementById('ingreso-item').value);
+            const cant = parseInt(document.getElementById('ingreso-cantidad').value);
+            const lote = document.getElementById('ingreso-lote').value;
+            const nuevoCosto = parseInt(document.getElementById('ingreso-costo').value);
+            const nuevoVenta = parseInt(document.getElementById('ingreso-venta').value);
+
+            if(isNaN(cant) || cant <= 0) { showToast("Ingrese cantidad", "❌"); return; }
+
+            const item = stock.find(s => s.id === id);
+            
+            const dataIngreso = {
+                id: item.id,
+                nombre: item.nombre,
+                cant: cant,
+                lote: lote,
+                costo: nuevoCosto,
+                precioVenta: nuevoVenta
+            };
+
+            // CONEXIÓN AL BACKEND: Registrar la carga de proveedor
+            mostrarLoader();
+            google.script.run
+                .withSuccessHandler((newData) => {
+                    onDataLoaded(newData);
+                    showToast("Stock actualizado");
+                    
+                    // LIMPIAR LOS CAMPOS DESPUÉS DE GUARDAR
+                    document.getElementById('ingreso-cantidad').value = "";
+                    document.getElementById('ingreso-lote').value = "";
+                    document.getElementById('ingreso-costo').value = "";
+                    document.getElementById('ingreso-venta').value = "";
+                    
+                    setView('stock');
+                })
+                .withFailureHandler(onError)
+                .registrarTransaccion('INGRESO', dataIngreso);
+        }
+
+        function agregarALista() {
+            const id = parseInt(document.getElementById('egreso-item').value);
+            const cant = parseInt(document.getElementById('egreso-cantidad').value);
+            const item = stock.find(s => s.id === id);
+
+            if(cant <= 0) return;
+            if(item.cant < cant) { showToast("Stock insuficiente", "⚠️"); return; }
+
+            const existente = listaTemporal.find(l => l.id === id);
+            if(existente) existente.cantidad += cant;
+            else listaTemporal.push({ id: item.id, nombre: item.nombre, precio: item.precio, cantidad: cant, categoria: item.cat });
+            
+            renderListaTemporal();
+        }
+
+        function removerDeLista(index) {
+            listaTemporal.splice(index, 1);
+            renderListaTemporal();
+        }
+
+        function renderListaTemporal() {
+            const container = document.getElementById('lista-egreso-temp');
+            let totalMed = 0; let totalDesc = 0;
+
+            container.innerHTML = listaTemporal.map((l, index) => {
+                const subtotal = l.precio * l.cantidad;
+                if(l.categoria === 'Medicamento') totalMed += subtotal; else totalDesc += subtotal;
+                return `<tr class="border-b border-gray-50"><td class="py-3 text-[9px] font-bold"><span class="px-1.5 py-0.5 rounded ${l.categoria === 'Medicamento' ? 'bg-blue-100 text-blue-600' : 'bg-orange-100 text-orange-600'}">${l.categoria.toUpperCase()}</span></td><td class="py-3 font-bold text-gray-700">${l.nombre}</td><td class="py-3 text-center font-bold text-blue-600">${l.cantidad}</td><td class="py-3 text-right text-gray-400">${l.precio.toLocaleString()}</td><td class="py-3 text-right font-bold text-gray-800">${subtotal.toLocaleString()}</td><td class="py-3 text-center"><button onclick="removerDeLista(${index})" class="text-red-400">×</button></td></tr>`;
+            }).join('');
+
+            document.getElementById('total-medicamentos').innerText = `${totalMed.toLocaleString()} Gs.`;
+            document.getElementById('total-descartables').innerText = `${totalDesc.toLocaleString()} Gs.`;
+            document.getElementById('total-egreso').innerText = `${(totalMed + totalDesc).toLocaleString()} Gs.`;
+        }
+
+        function generarInforme(pte, totalMed, totalDesc, items) {
+            const content = `
+                <div class="space-y-1 border-b pb-4 mb-4 text-xs">
+                    <p><b>PACIENTE:</b> ${pte.paciente.toUpperCase()} (${pte.edad || '--'} años)</p>
+                    <p><b>CELULAR:</b> ${pte.celular || '--'}</p>
+                    <p><b>SEGURO:</b> ${pte.seguro || 'PARTICULAR'}</p>
+                    <p><b>MÉDICO:</b> ${pte.medico.toUpperCase()}</p>
+                    <p><b>CIRUGÍA:</b> ${pte.cirugia.toUpperCase()}</p>
+                </div>
+                <table class="w-full text-xs mb-4">
+                    <thead><tr class="border-b text-gray-400"><th class="text-left">CONCEPTO</th><th class="text-center">CANT</th><th class="text-right">SUBTOTAL</th></tr></thead>
+                    <tbody>${items.map(l => `<tr><td class="py-1 uppercase text-[10px]">${l.nombre}</td><td class="py-1 text-center font-bold">${l.cantidad}</td><td class="py-1 text-right">${(l.precio * l.cantidad).toLocaleString()}</td></tr>`).join('')}</tbody>
+                </table>
+                <div class="space-y-2 text-xs border-t pt-3">
+                    <div class="flex justify-between text-gray-600"><span>TOTAL MEDICAMENTOS:</span><b>${totalMed.toLocaleString()} Gs.</b></div>
+                    <div class="flex justify-between text-gray-600 border-b pb-2"><span>TOTAL DESCARTABLES:</span><b>${totalDesc.toLocaleString()} Gs.</b></div>
+                    <div class="flex justify-between pt-1"><span class="font-bold uppercase">TOTAL GENERAL:</span><b class="text-lg">${(totalMed + totalDesc).toLocaleString()} Gs.</b></div>
+                </div>`;
+            document.getElementById('informe-contenido').innerHTML = content;
+            document.getElementById('modal-informe').classList.remove('hidden');
+        }
+
+        function filtrarStock(val) {
+            const filtered = stock.filter(s => s.nombre.toLowerCase().includes(val.toLowerCase()) || s.lab.toLowerCase().includes(val.toLowerCase()));
+            renderStock(filtered);
+        }
+
+        function actualizarSelects() {
+            const options = stock.map(s => `<option value="${s.id}">${s.nombre} (${s.lab})</option>`).join('');
+            document.getElementById('egreso-item').innerHTML = options;
+            document.getElementById('ingreso-item').innerHTML = options;
+        }
+
+        function renderHistorial() {
+            const container = document.getElementById('tabla-historial');
+            container.innerHTML = movimientos.slice().reverse().map(m => `
+                <tr class="border-b border-gray-50"><td class="px-6 py-4 text-gray-400 font-mono text-[11px]">${m.fecha}</td><td class="px-6 py-4 text-[10px] font-bold"><span class="px-2 py-0.5 rounded ${m.tipo === 'EGRESO' ? 'bg-orange-100 text-orange-700' : 'bg-green-100 text-green-700'}">${m.tipo}</span></td><td class="px-6 py-4 font-semibold text-gray-700">${m.item}</td><td class="px-6 py-4 text-xs text-gray-500">${m.detalle}</td><td class="px-6 py-4 font-bold ${m.cant < 0 ? 'text-red-500' : 'text-green-600'}">${m.cant}</td><td class="px-6 py-4 text-right font-mono text-gray-400">${m.precioVenta.toLocaleString()}</td><td class="px-6 py-4 text-gray-400 text-xs">${m.user}</td></tr>
+            `).join('');
+        }
+
+        function renderReposicion() {
+            const container = document.getElementById('tabla-reposicion');
+            if(listaReposicion.length === 0) {
+                container.innerHTML = ""; document.getElementById('reposicion-vacia').classList.remove('hidden');
+            } else {
+                document.getElementById('reposicion-vacia').classList.add('hidden');
+                container.innerHTML = listaReposicion.map((item, index) => `
+                <tr class="hover:bg-gray-50"><td class="px-6 py-4"><b>${item.paciente}</b><br><small>${item.fechaShort}</small></td><td class="px-6 py-4 font-semibold">${item.nombre}</td><td class="px-6 py-4 text-center font-black text-orange-600">${item.cantidad}</td><td class="px-6 py-4 text-right"><button onclick="reponerItem(${index})" class="bg-blue-50 text-blue-600 px-4 py-2 rounded-lg font-bold text-xs">REPONER</button></td></tr>`).join('');
+            }
+            actualizarBadgeReposicion();
+        }
+
+        function reponerItem(idx) {
+            const item = listaReposicion[idx];
+            
+            // CONEXIÓN AL BACKEND: Reponer producto
+            mostrarLoader();
+            google.script.run
+                .withSuccessHandler((newData) => {
+                    onDataLoaded(newData);
+                    showToast("Insumo repuesto a stock");
+                })
+                .withFailureHandler(onError)
+                .registrarTransaccion('REPOSICION', item);
+        }
+
+        function actualizarBadgeReposicion() {
+            const badge = document.getElementById('badge-reposicion');
+            if(listaReposicion.length > 0) { badge.innerText = listaReposicion.length; badge.classList.remove('hidden'); }
+            else badge.classList.add('hidden');
+        }
+
+        function exportarCSV() {
+            if(movimientos.length === 0) {
+                showToast("No hay movimientos para exportar", "⚠️");
+                return;
+            }
+            let csvContent = "data:text/csv;charset=utf-8,";
+            csvContent += "Fecha,Tipo,Insumo,Detalle,Cant,Precio Venta,Responsable\r\n";
+            movimientos.forEach(function(m) {
+                let detalle = m.detalle.replace(/,/g, " "); 
+                let row = `${m.fecha},${m.tipo},${m.item},${detalle},${m.cant},${m.precioVenta},${m.user}`;
+                csvContent += row + "\r\n";
+            });
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", "auditoria_movimientos.csv");
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        function showToast(msg, icon = "✅") {
+            const t = document.getElementById('toast');
+            document.getElementById('toast-msg').innerText = msg;
+            document.getElementById('toast-icon').innerText = icon;
+            t.classList.remove('translate-y-20', 'opacity-0');
+            setTimeout(() => { t.classList.add('translate-y-20', 'opacity-0'); }, 3000);
+        }
+
+        function cerrarModal() { document.getElementById('modal-informe').classList.add('hidden'); setView('stock'); }
+        function updatePrecioPreview() {
+            const id = parseInt(document.getElementById('egreso-item').value);
+            const item = stock.find(s => s.id === id);
+            if(item) document.getElementById('precio-preview').innerText = `${item.precio.toLocaleString()} Gs.`;
+        }
+
+        // --- INICIALIZAR LA APP AL ABRIR ---
+        window.onload = () => { 
+            initApp(); 
+
+            // Si está abriendo localmente y ya tenía la URL guardada, mostrar cartel para saltar a la app
+            if (typeof google === 'undefined' || !google.script) {
+                try {
+                    const savedUrl = localStorage.getItem('ipn_script_url');
+                    if (savedUrl) {
+                        document.getElementById('btn-go-cloud').href = savedUrl;
+                        document.getElementById('modal-redirect').classList.remove('hidden');
+                        document.getElementById('modal-redirect').classList.add('flex');
+                    }
+                } catch(e) {
+                    console.warn("No se pudo leer la URL guardada");
+                }
+            }
+        };
+    </script>
+</body>
+</html>
